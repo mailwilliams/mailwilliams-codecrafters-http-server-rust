@@ -28,7 +28,7 @@ fn handle_request(stream: &mut TcpStream) -> std::io::Result<()> {
     let lines = request.split("\r\n").collect::<Vec<&str>>();
     let request_line = lines[0];
 
-    let response = get_response(request_line);
+    let response = get_endpoint_response(request_line);
 
     stream.write_all(response.as_bytes())?;
     Ok(())
@@ -40,13 +40,17 @@ fn parse_request(stream: &mut TcpStream) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&buffer).to_string())
 }
 
-fn get_response(request_line: &str) -> String {
+fn get_endpoint_response(request_line: &str) -> String {
     println!("{}", request_line);
 
     let request_target = request_line.split_whitespace().collect::<Vec<&str>>()[1];
-    if request_target == "/" {
-        "HTTP/1.1 200 OK\r\n\r\n".to_string()
-    } else {
-        "HTTP/1.1 404 Not Found\r\n\r\n".to_string()
+
+    match request_target {
+        t if t == "/" => "HTTP/1.1 200 OK\r\n\r\n".to_string(),
+        t if t.starts_with("/echo") => {
+            let echo_content = &t["/echo/".len()..];
+            format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{}", echo_content.len(), echo_content)
+        },
+        _ => "HTTP/1.1 404 Not Found\r\n\r\n".to_string(),
     }
 }
