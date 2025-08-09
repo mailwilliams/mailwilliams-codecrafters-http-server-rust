@@ -1,7 +1,6 @@
 use std::io::{Read, Write};
 #[allow(unused_imports)]
 use std::net::{TcpListener, TcpStream};
-use codecrafters_http_server::ThreadPool;
 
 const STATUS_OK: &str = "HTTP/1.1 200 OK";
 const STATUS_NOT_FOUND: &str = "HTTP/1.1 404 Not Found";
