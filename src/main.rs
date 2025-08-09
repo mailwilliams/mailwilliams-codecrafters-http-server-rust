@@ -2,6 +2,10 @@ use std::io::{Read, Write};
 #[allow(unused_imports)]
 use std::net::{TcpListener, TcpStream};
 
+const STATUS_OK: &str = "HTTP/1.1 200 OK";
+const STATUS_NOT_FOUND: &str = "HTTP/1.1 404 Not Found";
+const CONTENT_TYPE_TEXT: &str = "Content-Type: text/plain";
+
 fn main() {
     // You can use print statements as follows for debugging, they'll be visible when running tests.
     println!("Logs from your program will appear here!");
@@ -24,11 +28,52 @@ fn main() {
 
 fn handle_request(stream: &mut TcpStream) -> std::io::Result<()> {
     let request = parse_request(stream)?;
-
+    let response: String;
     let lines = request.split("\r\n").collect::<Vec<&str>>();
+    // println!("{:#?}", lines);
     let request_line = lines[0];
 
-    let response = get_endpoint_response(request_line);
+    let request_target = request_line.split_whitespace().collect::<Vec<&str>>()[1];
+
+    match request_target {
+        t if t == "/" => {
+            response = format!(
+                "{}\r\n\r\n",
+                STATUS_OK
+            );
+        },
+        t if t.starts_with("/echo") => {
+            let echo_content = &t["/echo/".len()..];
+            response = format!(
+                "{}\r\n{}\r\nContent-Length: {}\r\n\r\n{}",
+                STATUS_OK,
+                CONTENT_TYPE_TEXT,
+                echo_content.len(),
+                echo_content
+            );
+        },
+        t if t.starts_with("/user-agent") => {
+            let user_agent_line = lines
+                .iter()
+                .filter(|line| line.starts_with("User-Agent:"))
+                .next()
+                .unwrap_or(&"");
+            let echo_content = &user_agent_line["User-Agent: ".len()..];
+            response = format!(
+                "{}\r\n{}\r\nContent-Length: {}\r\n\r\n{}",
+                STATUS_OK,
+                CONTENT_TYPE_TEXT,
+                echo_content.len(),
+                echo_content
+            );
+        },
+        _ => {
+            response = format!(
+                "{}\r\n\r\n",
+                STATUS_NOT_FOUND
+            );
+        },
+    }
 
     stream.write_all(response.as_bytes())?;
     Ok(())
@@ -38,19 +83,4 @@ fn parse_request(stream: &mut TcpStream) -> std::io::Result<String> {
     let mut buffer = [0; 512];
     stream.read(&mut buffer)?;
     Ok(String::from_utf8_lossy(&buffer).to_string())
-}
-
-fn get_endpoint_response(request_line: &str) -> String {
-    println!("{}", request_line);
-
-    let request_target = request_line.split_whitespace().collect::<Vec<&str>>()[1];
-
-    match request_target {
-        t if t == "/" => "HTTP/1.1 200 OK\r\n\r\n".to_string(),
-        t if t.starts_with("/echo") => {
-            let echo_content = &t["/echo/".len()..];
-            format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{}", echo_content.len(), echo_content)
-        },
-        _ => "HTTP/1.1 404 Not Found\r\n\r\n".to_string(),
-    }
 }
