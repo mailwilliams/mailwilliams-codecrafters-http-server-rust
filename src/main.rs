@@ -2,9 +2,11 @@ use std::io::{Read, Write};
 #[allow(unused_imports)]
 use std::net::{TcpListener, TcpStream};
 
+const FILE_PATH: &str = "/tmp/data/codecrafters.io/http-server-tester";
 const STATUS_OK: &str = "HTTP/1.1 200 OK";
 const STATUS_NOT_FOUND: &str = "HTTP/1.1 404 Not Found";
 const CONTENT_TYPE_TEXT: &str = "Content-Type: text/plain";
+const CONTENT_TYPE_OCTET_STREAM: &str = "Content-Type: application/octet-stream";
 
 fn main() {
     // You can use print statements as follows for debugging, they'll be visible when running tests.
@@ -32,7 +34,6 @@ fn handle_request(stream: &mut TcpStream) -> std::io::Result<()> {
     let request = parse_request(stream)?;
     let response: String;
     let lines = request.split("\r\n").collect::<Vec<&str>>();
-    // println!("{:#?}", lines);
     let request_line = lines[0];
 
     let request_target = request_line.split_whitespace().collect::<Vec<&str>>()[1];
@@ -69,6 +70,27 @@ fn handle_request(stream: &mut TcpStream) -> std::io::Result<()> {
                 echo_content
             );
         },
+        t if t.starts_with("/files/") => {
+            let file_name = &t["files/".len()..];
+            match std::fs::read_to_string(format!("{FILE_PATH}/{file_name}")) {
+                Ok(content) => {
+                    response = format!(
+                        "{}\r\n{}\r\nContent-Length: {}\r\n\r\n{}",
+                        STATUS_OK,
+                        CONTENT_TYPE_OCTET_STREAM,
+                        content.len(),
+                        content
+                    );
+                },
+                Err(e) => {
+                    println!("Error reading file: {}", e);
+                    response = format!(
+                        "{}\r\n\r\n",
+                        STATUS_NOT_FOUND
+                    );
+                }
+            }
+        }
         _ => {
             response = format!(
                 "{}\r\n\r\n",
