@@ -1,6 +1,7 @@
 use std::io::{Read, Write};
 #[allow(unused_imports)]
 use std::net::{TcpListener, TcpStream};
+use codecrafters_http_server::ThreadPool;
 
 const STATUS_OK: &str = "HTTP/1.1 200 OK";
 const STATUS_NOT_FOUND: &str = "HTTP/1.1 404 Not Found";
@@ -11,13 +12,15 @@ fn main() {
     println!("Logs from your program will appear here!");
 
     let listener = TcpListener::bind("127.0.0.1:4221").unwrap();
-
+    // ThreadPool
     for stream in listener.incoming() {
         match stream {
             Ok(mut _stream) => {
-                println!("accepted new connection");
-                let _ = handle_request(&mut _stream);
-                println!("handled request");
+                std::thread::spawn(move || {
+                    println!("accepted new connection");
+                    let _ = handle_request(&mut _stream);
+                    println!("handled request");
+                });
             }
             Err(e) => {
                 println!("error: {}", e);
