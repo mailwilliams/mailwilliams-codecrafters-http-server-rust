@@ -8,8 +8,8 @@ const FILE_PATH: &str = "/tmp/data/codecrafters.io/http-server-tester";
 const STATUS_OK: &str = "HTTP/1.1 200 OK";
 const STATUS_CREATED: &str = "HTTP/1.1 201 Created";
 const STATUS_NOT_FOUND: &str = "HTTP/1.1 404 Not Found";
-const CONTENT_TYPE_TEXT: &str = "Content-Type: text/plain";
-const CONTENT_TYPE_OCTET_STREAM: &str = "Content-Type: application/octet-stream";
+const CONTENT_TYPE_TEXT: &str = "text/plain";
+const CONTENT_TYPE_OCTET_STREAM: &str = "application/octet-stream";
 
 #[derive(Debug)]
 struct Request {
@@ -47,11 +47,11 @@ fn handle_connection(stream: &mut TcpStream) -> std::io::Result<()> {
         let request = parse_request(stream)?;
 
         match &request.target {
-            t if t == "/" => hello(stream)?,
+            t if t == "/" => hello(stream, &request)?,
             t if t.starts_with("/echo") => echo(stream, &request)?,
             t if t.starts_with("/user-agent") => user_agent(stream, &request)?,
             t if t.starts_with("/files") => handle_files(stream, &request)?,
-            _ => not_found(stream)?,
+            _ => not_found(stream, &request)?,
         }
 
         if request.headers.contains_key("Connection") && request.headers["Connection"] == "close" {
@@ -98,52 +98,44 @@ fn parse_request(stream: &mut TcpStream) -> std::io::Result<Request> {
     })
 }
 
-fn hello(stream: &mut TcpStream) -> std::io::Result<()> {
-    let response = format!(
-        "{}\r\n\r\n",
-        STATUS_OK
-    );
+fn hello(stream: &mut TcpStream, request: &Request) -> std::io::Result<()> {
+    let response = build_response(request, STATUS_OK, &HashMap::new(), None);
 
     stream.write_all(response.as_bytes())
 }
 
-fn not_found(stream: &mut TcpStream) -> std::io::Result<()> {
-    let response = format!(
-        "{}\r\n\r\n",
-        STATUS_NOT_FOUND
-    );
+fn not_found(stream: &mut TcpStream, request: &Request) -> std::io::Result<()> {
+    let response = build_response(request, STATUS_NOT_FOUND, &HashMap::new(), None);
 
     stream.write_all(response.as_bytes())
 }
 
-fn echo(stream: &mut TcpStream, req: &Request) -> std::io::Result<()> {
-    let echo_content = &req.target["/echo/".len()..];
+fn echo(stream: &mut TcpStream, request: &Request) -> std::io::Result<()> {
+    let echo_content = &request.target["/echo/".len()..];
 
-    match &req.encoding {
+    match &request.encoding {
         e if e.contains("gzip") => {
             use flate2::write::GzEncoder;
             let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
             encoder.write_all(echo_content.as_bytes())?;
             let echo_content = encoder.finish()?;
 
-            let response = format!(
-                "{}\r\nContent-Encoding: gzip\r\n{}\r\nContent-Length: {}\r\n\r\n",
-                STATUS_OK,
-                CONTENT_TYPE_TEXT,
-                echo_content.len(),
-            );
+            let mut headers = HashMap::new();
+            headers.insert("Content-Type".to_string(), CONTENT_TYPE_TEXT.to_string());
+            headers.insert("Content-Encoding".to_string(), "gzip".to_string());
+            headers.insert("Content-Length".to_string(), format!("{}", echo_content.len()).to_string());
+
+            let response = build_response(request, STATUS_OK, &headers, None);
 
             stream.write_all(response.as_bytes())?;
             stream.write_all(&echo_content)
         },
         _ => {
-            let response = format!(
-                "{}\r\n{}\r\nContent-Length: {}\r\n\r\n{}",
-                STATUS_OK,
-                CONTENT_TYPE_TEXT,
-                echo_content.len(),
-                echo_content
-            );
+            let mut headers = HashMap::new();
+            headers.insert("Content-Type".to_string(), CONTENT_TYPE_TEXT.to_string());
+            headers.insert("Content-Length".to_string(), format!("{}", echo_content.len()).to_string());
+
+            let response = build_response(request, STATUS_OK, &headers, Some(&echo_content.to_string()));
 
             stream.write_all(response.as_bytes())
         }
@@ -151,13 +143,12 @@ fn echo(stream: &mut TcpStream, req: &Request) -> std::io::Result<()> {
 }
 
 fn user_agent(stream: &mut TcpStream, request: &Request) -> std::io::Result<()> {
-    let response = format!(
-        "{}\r\n{}\r\nContent-Length: {}\r\n\r\n{}",
-        STATUS_OK,
-        CONTENT_TYPE_TEXT,
-        &request.headers["User-Agent"].len(),
-        &request.headers["User-Agent"]
-    );
+    let mut headers = HashMap::new();
+    headers.insert("Content-Type".to_string(), CONTENT_TYPE_TEXT.to_string());
+    headers.insert("Content-Encoding".to_string(), "gzip".to_string());
+    headers.insert("Content-Length".to_string(), format!("{}", &request.headers["User-Agent"].len()).to_string());
+
+    let response = build_response(request, STATUS_OK, &headers, Some(&request.headers["User-Agent"]));
 
     stream.write_all(response.as_bytes())
 }
@@ -169,19 +160,17 @@ fn handle_files(stream: &mut TcpStream, request: &Request) -> std::io::Result<()
         "GET" => {
             match std::fs::read_to_string(format!("{FILE_PATH}/{file_name}")) {
                 Ok(content) => {
-                    let response = format!(
-                        "{}\r\n{}\r\nContent-Length: {}\r\n\r\n{}",
-                        STATUS_OK,
-                        CONTENT_TYPE_OCTET_STREAM,
-                        content.len(),
-                        content
-                    );
+                    let mut headers = HashMap::new();
+                    headers.insert("Content-Type".to_string(), CONTENT_TYPE_OCTET_STREAM.to_string());
+                    headers.insert("Content-Length".to_string(), format!("{}", content.len()).to_string());
+
+                    let response = build_response(request, STATUS_OK, &headers, Some(&content));
 
                     stream.write_all(response.as_bytes())
                 },
                 Err(e) => {
                     println!("Error reading file: {}", e);
-                   not_found(stream)
+                   not_found(stream, &request)
                 }
             }
         },
@@ -189,24 +178,43 @@ fn handle_files(stream: &mut TcpStream, request: &Request) -> std::io::Result<()
             println!("len {}{}", request.body.len(),request.body );
             match std::fs::write(format!("{FILE_PATH}/{file_name}"), &request.body) {
                 Ok(_) => {
-                    let response = format!(
-                        "{}\r\n{}\r\nContent-Length: {}\r\n\r\n{}",
-                        STATUS_CREATED,
-                        CONTENT_TYPE_OCTET_STREAM,
-                        &request.body.len(),
-                        &request.body
-                    );
+                    let mut headers = HashMap::new();
+                    headers.insert("Content-Type".to_string(), CONTENT_TYPE_OCTET_STREAM.to_string());
+                    headers.insert("Content-Length".to_string(), format!("{}", &request.body.len()).to_string());
+
+                    let response = build_response(request, STATUS_CREATED, &headers, Some(&request.body));
 
                     stream.write_all(response.as_bytes())
                 },
                 Err(e) => {
                     println!("Error writing file: {}", e);
-                    not_found(stream)
+                    not_found(stream, &request)
                 }
             }
         },
         _ => {
-           not_found(stream)
+           not_found(stream, &request)
         }
     }
+}
+
+fn build_response(request: &Request, status: &str, headers: &HashMap<String, String>, body: Option<&String> ) -> String {
+    let mut response = format!("{}\r\n", status);
+    for (key, value) in headers {
+        response.push_str(&format!("{}: {}\r\n", key, value));
+    }
+    if request.headers.contains_key("Connection") && request.headers["Connection"] == "close" {
+        response.push_str("Connection: close\r\n");
+    } else {
+        response.push_str("Connection: keep-alive\r\n");
+    }
+    match body {
+        Some(b) => {
+            response.push_str(&format!("Content-Length: {}\r\n\r\n{}", b.len(), b));
+        },
+        None => {
+            response.push_str("Content-Length: 0\r\n\r\n");
+        }
+    }
+    response
 }
