@@ -50,13 +50,34 @@ fn handle_request(stream: &mut TcpStream) -> std::io::Result<()> {
         },
         t if t.starts_with("/echo") => {
             let echo_content = &t["/echo/".len()..];
-            response = format!(
-                "{}\r\n{}\r\nContent-Length: {}\r\n\r\n{}",
-                STATUS_OK,
-                CONTENT_TYPE_TEXT,
-                echo_content.len(),
-                echo_content
-            );
+            let encoding = lines
+                .iter()
+                .filter(|line| line.starts_with("Accept-Encoding:"))
+                .next()
+                .unwrap_or(&"");
+
+            match encoding {
+               &"Accept-Encoding: gzip" => {
+                    // Handle gzip encoding if needed
+                    // For now, we will just return the content as is
+                   response = format!(
+                       "{}\r\n{}\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n{}",
+                       STATUS_OK,
+                       CONTENT_TYPE_TEXT,
+                       echo_content.len(),
+                       echo_content
+                   );
+                },
+                _ => {
+                    response = format!(
+                        "{}\r\n{}\r\nContent-Length: {}\r\n\r\n{}",
+                        STATUS_OK,
+                        CONTENT_TYPE_TEXT,
+                        echo_content.len(),
+                        echo_content
+                    );
+                }
+            }
         },
         t if t.starts_with("/user-agent") => {
             let user_agent_line = lines
