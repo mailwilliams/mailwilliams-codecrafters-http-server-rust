@@ -48,9 +48,9 @@ fn handle_connection(stream: &mut TcpStream) -> std::io::Result<()> {
 
         match &request.target {
             t if t == "/" => hello(stream)?,
-            t if t.starts_with("/echo") => echo(stream, t, &request.encoding)?,
-            t if t.starts_with("/user-agent") => user_agent(stream, &request.headers["User-Agent"])?,
-            t if t.starts_with("/files") => handle_files(stream, t, &request.method, &request.body)?,
+            t if t.starts_with("/echo") => echo(stream, &request)?,
+            t if t.starts_with("/user-agent") => user_agent(stream, &request)?,
+            t if t.starts_with("/files") => handle_files(stream, &request)?,
             _ => not_found(stream)?,
         }
 
@@ -116,10 +116,10 @@ fn not_found(stream: &mut TcpStream) -> std::io::Result<()> {
     stream.write_all(response.as_bytes())
 }
 
-fn echo(stream: &mut TcpStream, t: &str, encoding: &str) -> std::io::Result<()> {
-    let echo_content = &t["/echo/".len()..];
+fn echo(stream: &mut TcpStream, req: &Request) -> std::io::Result<()> {
+    let echo_content = &req.target["/echo/".len()..];
 
-    match encoding {
+    match &req.encoding {
         e if e.contains("gzip") => {
             use flate2::write::GzEncoder;
             let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
@@ -150,22 +150,22 @@ fn echo(stream: &mut TcpStream, t: &str, encoding: &str) -> std::io::Result<()> 
     }
 }
 
-fn user_agent(stream: &mut TcpStream, user_agent_line: &str) -> std::io::Result<()> {
+fn user_agent(stream: &mut TcpStream, request: &Request) -> std::io::Result<()> {
     let response = format!(
         "{}\r\n{}\r\nContent-Length: {}\r\n\r\n{}",
         STATUS_OK,
         CONTENT_TYPE_TEXT,
-        user_agent_line.len(),
-        user_agent_line
+        &request.headers["User-Agent"].len(),
+        &request.headers["User-Agent"]
     );
 
     stream.write_all(response.as_bytes())
 }
 
-fn handle_files(stream: &mut TcpStream, t: &str, request_method: &str, request_body: &str) -> std::io::Result<()> {
-    let file_name = &t["files/".len()..];
+fn handle_files(stream: &mut TcpStream, request: &Request) -> std::io::Result<()> {
+    let file_name = &request.target["files/".len()..];
 
-    match request_method {
+    match request.method.as_str() {
         "GET" => {
             match std::fs::read_to_string(format!("{FILE_PATH}/{file_name}")) {
                 Ok(content) => {
@@ -186,15 +186,15 @@ fn handle_files(stream: &mut TcpStream, t: &str, request_method: &str, request_b
             }
         },
         "POST" => {
-            println!("len {}{}", request_body.len(),request_body );
-            match std::fs::write(format!("{FILE_PATH}/{file_name}"), &request_body) {
+            println!("len {}{}", request.body.len(),request.body );
+            match std::fs::write(format!("{FILE_PATH}/{file_name}"), &request.body) {
                 Ok(_) => {
                     let response = format!(
                         "{}\r\n{}\r\nContent-Length: {}\r\n\r\n{}",
                         STATUS_CREATED,
                         CONTENT_TYPE_OCTET_STREAM,
-                        request_body.len(),
-                        request_body
+                        &request.body.len(),
+                        &request.body
                     );
 
                     stream.write_all(response.as_bytes())
