@@ -40,6 +40,20 @@ fn handle_request(stream: &mut TcpStream) -> std::io::Result<()> {
     let request_method = request_line.split_whitespace().collect::<Vec<&str>>()[0];
     let request_target = request_line.split_whitespace().collect::<Vec<&str>>()[1];
     let request_body = lines.last().unwrap_or(&"").to_string();
+    let encoding = lines
+        .iter()
+        .filter(|line| line.starts_with("Accept-Encoding:"))
+        .map(|line| if line.len() > 0 {
+            &line["Accept-Encoding:".len()..]
+        } else {
+            line
+        })
+        .next()
+        .unwrap_or(&"")
+        .split(", ")
+        .filter(|s| s.contains("gzip"))
+        .next()
+        .unwrap_or(&"");
 
     match request_target {
         t if t == "/" => {
@@ -50,14 +64,10 @@ fn handle_request(stream: &mut TcpStream) -> std::io::Result<()> {
         },
         t if t.starts_with("/echo") => {
             let echo_content = &t["/echo/".len()..];
-            let encoding = lines
-                .iter()
-                .filter(|line| line.starts_with("Accept-Encoding:"))
-                .next()
-                .unwrap_or(&"");
 
             match encoding {
-               &"Accept-Encoding: gzip" => {
+               e if e.contains("gzip") => {
+                   println!("GZIP ENCODING");
                     // Handle gzip encoding if needed
                     // For now, we will just return the content as is
                    response = format!(
