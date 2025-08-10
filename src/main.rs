@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::{Read, Write};
 #[allow(unused_imports)]
 use std::net::{TcpListener, TcpStream};
@@ -10,19 +11,28 @@ const STATUS_NOT_FOUND: &str = "HTTP/1.1 404 Not Found";
 const CONTENT_TYPE_TEXT: &str = "Content-Type: text/plain";
 const CONTENT_TYPE_OCTET_STREAM: &str = "Content-Type: application/octet-stream";
 
+#[derive(Debug)]
+struct Request {
+    method: String,
+    target: String,
+    version: String,
+    headers: HashMap<String, String>,
+    body: String,
+    encoding: String,
+}
+
 fn main() {
     // You can use print statements as follows for debugging, they'll be visible when running tests.
     println!("Logs from your program will appear here!");
 
     let listener = TcpListener::bind("127.0.0.1:4221").unwrap();
-    // ThreadPool
     for stream in listener.incoming() {
         match stream {
             Ok(mut _stream) => {
                 std::thread::spawn(move || {
                     println!("accepted new connection");
-                    let _ = handle_request(&mut _stream);
-                    println!("handled request");
+                    let _ = handle_connection(&mut _stream);
+                    println!("handled connection");
                 });
             }
             Err(e) => {
@@ -32,45 +42,60 @@ fn main() {
     }
 }
 
-fn handle_request(stream: &mut TcpStream) -> std::io::Result<()> {
-    let request = parse_request(stream)?;
-    let response: String;
-    let lines = request.split("\r\n").collect::<Vec<&str>>();
-    let request_line = lines[0];
+fn handle_connection(stream: &mut TcpStream) -> std::io::Result<()> {
+    loop {
+        let request = parse_request(stream)?;
 
-    let request_method = request_line.split_whitespace().collect::<Vec<&str>>()[0];
-    let request_target = request_line.split_whitespace().collect::<Vec<&str>>()[1];
-    let request_body = lines.last().unwrap_or(&"").to_string();
-    let encoding = lines
-        .iter()
-        .filter(|line| line.starts_with("Accept-Encoding:"))
-        .map(|line| if line.len() > 0 {
-            &line["Accept-Encoding:".len()..]
-        } else {
-            line
-        })
-        .next()
-        .unwrap_or(&"")
-        .split(", ")
-        .filter(|s| s.contains("gzip"))
-        .next()
-        .unwrap_or(&"");
+        match &request.target {
+            t if t == "/" => hello(stream)?,
+            t if t.starts_with("/echo") => echo(stream, t, &request.encoding)?,
+            t if t.starts_with("/user-agent") => user_agent(stream, &request.headers["User-Agent"])?,
+            t if t.starts_with("/files") => handle_files(stream, t, &request.method, &request.body)?,
+            _ => not_found(stream)?,
+        }
 
-    match request_target {
-        t if t == "/" => hello(stream)?,
-        t if t.starts_with("/echo") => echo(stream, t, encoding)?,
-        t if t.starts_with("/user-agent") => user_agent(stream, lines)?,
-        t if t.starts_with("/files/") => handle_files(stream, t, request_method, &request_body)?,
-        _ => not_found(stream)?,
+        if request.headers.contains_key("Connection") && request.headers["Connection"] == "close" {
+            println!("Connection closed by client");
+            break;
+        }
     }
-
     Ok(())
 }
 
-fn parse_request(stream: &mut TcpStream) -> std::io::Result<String> {
+fn parse_request(stream: &mut TcpStream) -> std::io::Result<Request> {
     let mut buffer = [0; 512];
     let bytes_read = stream.read(&mut buffer)?;
-    Ok(String::from_utf8_lossy(&buffer[..bytes_read]).to_string())
+    let lines = String::from_utf8_lossy(&buffer[..bytes_read]).to_string().split("\r\n").map(|s| s.to_string()).collect::<Vec<String>>();
+    let request_line = &lines[0];
+
+    let request_vec = request_line.split_whitespace().collect::<Vec<&str>>();
+    let request_method = if !request_vec.is_empty() { request_vec[0] } else { "" };
+    let request_target = if !request_vec.is_empty() { request_vec[1] } else { "" };
+    let request_body = lines.last().unwrap_or(&"".to_string()).to_string();
+
+    Ok(Request {
+        method: request_method.to_string(),
+        target: request_target.to_string(),
+        version: "HTTP/1.1".to_string(), // Assuming HTTP/1.1 for simplicity
+        headers: lines.iter()
+            .filter(|line| line.contains(":"))
+            .map(|line| {
+                let parts: Vec<&str> = line.splitn(2, ": ").collect();
+                (parts[0].to_string(), parts.get(1).unwrap_or(&"").to_string())
+            })
+            .collect(),
+        body: request_body,
+        encoding: lines.iter()
+            .filter(|line| line.starts_with("Accept-Encoding:"))
+            .map(|line| if line.len() > 0 {
+                &line["Accept-Encoding:".len()..]
+            } else {
+                line
+            })
+            .next()
+            .unwrap_or(&"")
+            .to_string(),
+    })
 }
 
 fn hello(stream: &mut TcpStream) -> std::io::Result<()> {
@@ -96,15 +121,10 @@ fn echo(stream: &mut TcpStream, t: &str, encoding: &str) -> std::io::Result<()> 
 
     match encoding {
         e if e.contains("gzip") => {
-            println!("GZIP ENCODING");
-            // Handle gzip encoding if needed
-            // For now, we will just return the content as is
             use flate2::write::GzEncoder;
             let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
             encoder.write_all(echo_content.as_bytes())?;
             let echo_content = encoder.finish()?;
-            // let echo_gzip = echo_content.iter().map(|s| s.to_string()).collect::<Vec<String>>().join(" ");
-            // println!("echo_content: {:?}", echo_gzip.len());
 
             let response = format!(
                 "{}\r\nContent-Encoding: gzip\r\n{}\r\nContent-Length: {}\r\n\r\n",
@@ -130,19 +150,13 @@ fn echo(stream: &mut TcpStream, t: &str, encoding: &str) -> std::io::Result<()> 
     }
 }
 
-fn user_agent(stream: &mut TcpStream, lines: Vec<&str>) -> std::io::Result<()> {
-    let user_agent_line = lines
-        .iter()
-        .filter(|line| line.starts_with("User-Agent:"))
-        .next()
-        .unwrap_or(&"");
-    let echo_content = &user_agent_line["User-Agent: ".len()..];
+fn user_agent(stream: &mut TcpStream, user_agent_line: &str) -> std::io::Result<()> {
     let response = format!(
         "{}\r\n{}\r\nContent-Length: {}\r\n\r\n{}",
         STATUS_OK,
         CONTENT_TYPE_TEXT,
-        echo_content.len(),
-        echo_content
+        user_agent_line.len(),
+        user_agent_line
     );
 
     stream.write_all(response.as_bytes())
